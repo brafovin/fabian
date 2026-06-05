@@ -2,7 +2,7 @@
 <html lang="de">
 <head>
 <meta charset="UTF-8">
-<title>NACHTSCHICHT - Ein PS2 Horror Spiel</title>
+<title>NACHTSCHICHT</title>
 <style>
   * { margin: 0; padding: 0; box-sizing: border-box; }
   body {
@@ -24,7 +24,6 @@
     image-rendering: pixelated;
     image-rendering: crisp-edges;
   }
-  /* CRT Overlay */
   #crt {
     position: absolute;
     top: 0; left: 0;
@@ -35,26 +34,17 @@
   #crt::before {
     content: '';
     position: absolute;
-    top: 0; left: 0; right: 0; bottom: 0;
+    inset: 0;
     background: repeating-linear-gradient(
-      0deg,
-      transparent,
-      transparent 2px,
-      rgba(0,0,0,0.15) 2px,
-      rgba(0,0,0,0.15) 4px
+      0deg, transparent, transparent 2px,
+      rgba(0,0,0,0.12) 2px, rgba(0,0,0,0.12) 4px
     );
-    pointer-events: none;
   }
   #crt::after {
     content: '';
     position: absolute;
-    top: 0; left: 0; right: 0; bottom: 0;
-    background: radial-gradient(
-      ellipse at center,
-      transparent 60%,
-      rgba(0,0,0,0.6) 100%
-    );
-    pointer-events: none;
+    inset: 0;
+    background: radial-gradient(ellipse at center, transparent 55%, rgba(0,0,0,0.65) 100%);
   }
 </style>
 </head>
@@ -67,891 +57,796 @@
 const canvas = document.getElementById('game');
 const ctx = canvas.getContext('2d');
 
-// ─── STATE ────────────────────────────────────────────────────────────────────
-const STATE = {
-  BOOT: 0,
-  TITLE: 1,
-  INTRO_FADE: 2,
-  GAME: 3,
-  DIALOGUE: 4,
-  EVENT: 5,
-  ENDING: 6,
-};
-
-let state = STATE.BOOT;
-let timer = 0;
+// ── STATES ──────────────────────────────────────────────────────────────────
+const S = { BOOT:0, TITLE:1, GAME:2, DIALOGUE:3, CUTSCENE:4, ENDING:5 };
+let state = S.BOOT;
 let frameCount = 0;
-let noise = 0;
 
-// ─── BOOT / TITLE ─────────────────────────────────────────────────────────────
-let bootAlpha = 0;
-let titleAlpha = 0;
-let titlePhase = 0; // 0=logo, 1=fade, 2=title screen
-
-// ─── GAME WORLD ───────────────────────────────────────────────────────────────
-const game = {
-  day: 1,
-  hour: 22,       // starts at 22:00
-  minute: 0,
-  money: 0,
-  coworkers: ['Thomas', 'Jana'],
-  coworkersPresent: ['Thomas', 'Jana'],
-  managerPaid: false,
-  customerPhase: 0,   // 0=not arrived, 1=arrived, 2=dialogue, 3=done
-  playerX: 300,
-  playerY: 320,
-  eventQueue: [],
-  currentEvent: null,
-  ambientFlicker: 1.0,
-};
-
-// ─── DIALOGUE SYSTEM ──────────────────────────────────────────────────────────
-let dialogBox = null;
-let dialogIndex = 0;
-let dialogLines = [];
-let dialogTyped = 0;
-let dialogTimer = 0;
-let waitForInput = false;
-
-function startDialogue(lines, onDone) {
-  state = STATE.DIALOGUE;
-  dialogLines = lines;
-  dialogIndex = 0;
-  dialogTyped = 0;
-  dialogTimer = 0;
-  waitForInput = false;
-  dialogBox = { onDone: onDone || null };
-}
-
-function advanceDialogue() {
-  if (dialogTyped < dialogLines[dialogIndex].text.length) {
-    dialogTyped = dialogLines[dialogIndex].text.length;
-    return;
-  }
-  dialogIndex++;
-  if (dialogIndex >= dialogLines.length) {
-    state = STATE.GAME;
-    if (dialogBox && dialogBox.onDone) dialogBox.onDone();
-    dialogBox = null;
-    return;
-  }
-  dialogTyped = 0;
-  dialogTimer = 0;
-}
-
-// ─── EVENTS ───────────────────────────────────────────────────────────────────
-let eventMessage = '';
-let eventAlpha = 0;
-let eventFading = false;
-
-function triggerEvent(msg, duration, cb) {
-  eventMessage = msg;
-  eventAlpha = 1;
-  eventFading = false;
-  state = STATE.EVENT;
-  let t = 0;
-  const interval = setInterval(() => {
-    t++;
-    if (t > duration) {
-      eventFading = true;
-    }
-    if (t > duration + 60) {
-      clearInterval(interval);
-      state = STATE.GAME;
-      if (cb) cb();
-    }
-  }, 16);
-}
-
-// ─── COLORS (PS2-palette style, muted) ───────────────────────────────────────
+// ── COLOURS ─────────────────────────────────────────────────────────────────
 const C = {
-  bg:       '#0a0a12',
-  floor:    '#1a1a28',
-  wall:     '#14141f',
-  wallLit:  '#1e1e30',
-  counter:  '#2a1a0e',
-  counterT: '#3a2a1a',
-  shelf:    '#1a1214',
-  shelfF:   '#221822',
-  window:   '#050510',
-  windowG:  '#0a0f2a',
-  light:    '#fffde0',
-  lightDim: '#8a8060',
-  text:     '#e8e0c8',
-  textDim:  '#6a6050',
-  red:      '#c82020',
-  blood:    '#4a0808',
-  green:    '#20c840',
-  cyan:     '#20a8c8',
-  uiBox:    'rgba(0,0,0,0.85)',
-  uiBorder: '#404040',
+  bg:'#05050d', wall:'#0e0e1c', wallL:'#181828', floor:'#0a0a18',
+  counter:'#1e1208', counterT:'#2a1c0c', shelf:'#100e12',
+  window:'#02020a', sky:'#04040e',
+  text:'#d8d0b8', dim:'#504840', red:'#c02020', blood:'#380606',
+  green:'#18b830', cyan:'#10a0c0', yellow:'#c8a820',
+  ui:'rgba(0,0,0,0.88)', uib:'#383828',
 };
 
-// ─── DRAW HELPERS ─────────────────────────────────────────────────────────────
-function rect(x,y,w,h,fill,stroke,sw=1) {
-  ctx.fillStyle = fill;
-  if (stroke) ctx.strokeStyle = stroke, ctx.lineWidth = sw;
-  ctx.fillRect(x,y,w,h);
-  if (stroke) ctx.strokeRect(x,y,w,h);
-}
-function px(x,y,size,color) {
-  ctx.fillStyle = color;
-  ctx.fillRect(x,y,size,size);
-}
-function text(t,x,y,color,size=10,align='left') {
-  ctx.fillStyle = color;
-  ctx.font = `${size}px monospace`;
-  ctx.textAlign = align;
-  ctx.fillText(t,x,y);
-}
-function addPixelNoise(alpha=0.03) {
-  for (let i=0; i<300; i++) {
-    const x = Math.random()*640|0;
-    const y = Math.random()*480|0;
-    const v = Math.random() > 0.5 ? 255 : 0;
-    ctx.fillStyle = `rgba(${v},${v},${v},${alpha})`;
+// ── HELPERS ─────────────────────────────────────────────────────────────────
+const r = (x,y,w,h,f,s,sw=1) => {
+  ctx.fillStyle=f; ctx.fillRect(x,y,w,h);
+  if(s){ctx.strokeStyle=s;ctx.lineWidth=sw;ctx.strokeRect(x,y,w,h);}
+};
+const t = (str,x,y,col,sz=10,al='left') => {
+  ctx.fillStyle=col; ctx.font=`${sz}px monospace`;
+  ctx.textAlign=al; ctx.fillText(str,x,y);
+};
+const noise = (a=0.025) => {
+  for(let i=0;i<350;i++){
+    const x=Math.random()*640|0, y=Math.random()*480|0;
+    const v=Math.random()>.5?255:0;
+    ctx.fillStyle=`rgba(${v},${v},${v},${a})`;
     ctx.fillRect(x,y,2,2);
   }
-}
-
-// ─── SCENE: GAS STATION INTERIOR ─────────────────────────────────────────────
-function drawScene() {
-  const flicker = game.ambientFlicker;
-
-  // Sky / window
-  ctx.fillStyle = C.window;
-  ctx.fillRect(0,0,640,480);
-
-  // Back wall
-  rect(0,80,640,260, C.wall);
-
-  // Window behind counter - night sky
-  ctx.fillStyle = '#050812';
-  ctx.fillRect(60,95,220,120);
-  // window frame
-  rect(58,93,224,124, 'transparent', '#1a1a2a', 2);
-  // window cross
-  rect(170,93,4,124, '#1a1a2a');
-  rect(58,155,224,4, '#1a1a2a');
-  // night glow through window
-  const wg = ctx.createLinearGradient(60,95,60,215);
-  wg.addColorStop(0, 'rgba(10,15,40,0.9)');
-  wg.addColorStop(1, 'rgba(0,5,20,0.9)');
-  ctx.fillStyle = wg;
-  ctx.fillRect(60,95,220,120);
-  // distant light dots (stars/parking lot)
-  ctx.fillStyle = 'rgba(200,200,255,0.6)';
-  [[80,110],[100,105],[130,120],[155,100],[185,115],[200,108],[220,125],[240,103]].forEach(([x,y])=>{
-    ctx.fillRect(x,y,1,1);
-  });
-  // parking lot light
-  ctx.fillStyle = 'rgba(255,240,150,0.15)';
-  ctx.fillRect(100,180,80,30);
-
-  // Fluorescent lights (flickering)
-  const lc = `rgba(255,253,220,${0.06 * flicker})`;
-  rect(100,80,160,8, lc);
-  rect(380,80,160,8, lc);
-  // light cone
-  const lg1 = ctx.createLinearGradient(100,88,260,240);
-  lg1.addColorStop(0, `rgba(255,253,200,${0.08*flicker})`);
-  lg1.addColorStop(1, 'rgba(255,253,200,0)');
-  ctx.fillStyle = lg1;
-  ctx.beginPath();
-  ctx.moveTo(100,88); ctx.lineTo(260,88);
-  ctx.lineTo(310,300); ctx.lineTo(50,300);
-  ctx.closePath(); ctx.fill();
-  const lg2 = ctx.createLinearGradient(380,88,540,240);
-  lg2.addColorStop(0, `rgba(255,253,200,${0.08*flicker})`);
-  lg2.addColorStop(1, 'rgba(255,253,200,0)');
-  ctx.fillStyle = lg2;
-  ctx.beginPath();
-  ctx.moveTo(380,88); ctx.lineTo(540,88);
-  ctx.lineTo(590,300); ctx.lineTo(330,300);
-  ctx.closePath(); ctx.fill();
-
-  // Shelves (right side)
-  rect(440,105,160,20, C.shelf);
-  rect(440,145,160,20, C.shelf);
-  rect(440,185,160,20, C.shelf);
-  // shelf items
-  drawShelfItems();
-
-  // Floor
-  const fg = ctx.createLinearGradient(0,340,0,480);
-  fg.addColorStop(0, '#131320');
-  fg.addColorStop(1, '#0a0a15');
-  ctx.fillStyle = fg;
-  ctx.fillRect(0,340,640,140);
-  // floor tiles
-  ctx.strokeStyle = 'rgba(255,255,255,0.04)';
-  ctx.lineWidth = 1;
-  for (let i=0; i<640; i+=64) {
-    ctx.beginPath(); ctx.moveTo(i,340); ctx.lineTo(i,480); ctx.stroke();
-  }
-  for (let j=340; j<480; j+=48) {
-    ctx.beginPath(); ctx.moveTo(0,j); ctx.lineTo(640,j); ctx.stroke();
-  }
-
-  // Counter
-  rect(0,290,420,60, C.counter);
-  rect(0,285,420,12, C.counterT);
-  // counter top detail
-  rect(5,285,50,12, '#3a2e1e');
-  rect(60,285,340,12, '#3a2e1e');
-  // register
-  rect(320,240,90,48, '#1a1a28');
-  rect(322,242,86,30, '#0a0a18');
-  rect(326,246,78,22, '#00200a');
-  // register screen text
-  ctx.fillStyle = '#00ff44';
-  ctx.font = '7px monospace';
-  ctx.textAlign = 'left';
-  ctx.fillText('€ 0.00', 330, 262);
-
-  // Door (right, slightly ajar - leads to BACK ROOM)
-  rect(568,130,60,210, '#0a0a12');
-  rect(568,130,60,210, 'transparent', '#1a1a28', 2);
-  // door slightly open crack
-  rect(568,130,4,210, '#000005');
-  // door handle
-  ctx.fillStyle = '#2a2a3a';
-  ctx.fillRect(572,232,6,16);
-
-  // Entrance door (left)
-  rect(20,160,80,180, '#060810');
-  rect(20,160,80,180, 'transparent', '#1a1a28', 2);
-  rect(20,160,4,180, '#000');
-  ctx.fillStyle = '#2a2a3a';
-  ctx.fillRect(88,244,6,16);
-  // ENTRANCE sign
-  ctx.fillStyle = 'rgba(20,180,80,0.6)';
-  ctx.font = '7px monospace';
-  ctx.textAlign = 'center';
-  ctx.fillText('EINGANG', 60, 156);
-
-  // Shadow below door
-  const dg = ctx.createLinearGradient(20,340,20,380);
-  dg.addColorStop(0, 'rgba(0,0,0,0.6)');
-  dg.addColorStop(1, 'transparent');
-  ctx.fillStyle = dg;
-  ctx.fillRect(20,340,80,40);
-
-  // Back room door shadow
-  const bg = ctx.createLinearGradient(568,340,568,400);
-  bg.addColorStop(0, 'rgba(0,0,0,0.8)');
-  bg.addColorStop(1, 'transparent');
-  ctx.fillStyle = bg;
-  ctx.fillRect(560,340,70,60);
-}
-
-function drawShelfItems() {
-  // Beer cans
-  const colors = ['#4a6a8a','#8a4a4a','#6a8a4a','#8a6a4a'];
-  let ci = 0;
-  for (let i=0; i<7; i++) {
-    rect(444+i*20, 91, 12, 14, colors[ci%4]);
-    rect(446+i*20, 89, 8, 4, '#888');
-    ci++;
-  }
-  for (let i=0; i<7; i++) {
-    rect(444+i*20, 131, 12, 14, colors[(ci+2)%4]);
-    rect(446+i*20, 129, 8, 4, '#888');
-    ci++;
-  }
-  // Bottles
-  for (let i=0; i<5; i++) {
-    rect(444+i*26, 163, 10, 22, '#2a4a2a');
-    rect(448+i*26, 161, 4, 4, '#1a3a1a');
-  }
-}
-
-// ─── CHARACTERS ───────────────────────────────────────────────────────────────
-function drawPlayer(x,y) {
-  // Body
-  rect(x-7,y-40,14,28, '#2a3a5a'); // shirt
-  rect(x-6,y-12,12,18, '#1a2030'); // pants
-  // Head
-  rect(x-6,y-56,12,16, '#c8a070');
-  // Hair
-  rect(x-6,y-58,12,6, '#3a2810');
-  // Eyes
-  rect(x-3,y-50,2,2, '#1a1a1a');
-  rect(x+2,y-50,2,2, '#1a1a1a');
-  // Name tag
-  rect(x-4,y-32,10,5, '#fff');
-  ctx.fillStyle = '#000';
-  ctx.font = '4px monospace';
-  ctx.textAlign = 'center';
-  ctx.fillText('ICH', x+1, y-28);
-  // Shoes
-  rect(x-8,y+6,8,6, '#1a1a1a');
-  rect(x+2,y+6,8,6, '#1a1a1a');
-}
-
-function drawManager(x,y,frame) {
-  const wobble = Math.sin(frame*0.05)*2;
-  // Body (suit, dark)
-  rect(x-8,y-44+wobble,16,30, '#1a1a28');
-  rect(x-7,y-14+wobble,14,20, '#141420');
-  // Head
-  rect(x-6,y-62+wobble,12,18, '#b09070');
-  // Hair (slicked back)
-  rect(x-6,y-64+wobble,12,5, '#101010');
-  // Eyes - always watching
-  const eyeGlow = `rgba(180,40,40,${0.4+Math.sin(frame*0.1)*0.3})`;
-  rect(x-3,y-54+wobble,3,3, eyeGlow);
-  rect(x+2,y-54+wobble,3,3, eyeGlow);
-  // Tie
-  rect(x-1,y-40+wobble,3,20, '#5a0000');
-  // Hands (one slightly behind back)
-  rect(x+9,y-30+wobble,5,8, '#b09070');
-  // Shoes
-  rect(x-9,y+6+wobble,8,6, '#080808');
-  rect(x+2,y+6+wobble,9,6, '#080808');
-  // "MANAGER" badge
-  rect(x-5,y-36+wobble,12,5, '#c8a000');
-  ctx.fillStyle = '#000';
-  ctx.font = '4px monospace';
-  ctx.textAlign = 'center';
-  ctx.fillText('MGR', x+1, y-32+wobble);
-}
-
-function drawCoworker(x,y,name,present) {
-  if (!present) return;
-  rect(x-7,y-40,14,28, '#3a5a4a');
-  rect(x-6,y-12,12,18, '#1a2a20');
-  rect(x-6,y-56,12,16, '#c8a870');
-  rect(x-6,y-58,12,6, '#5a3820');
-  rect(x-3,y-50,2,2, '#1a1a1a');
-  rect(x+2,y-50,2,2, '#1a1a1a');
-  rect(x-4,y-32,10,5, '#fff');
-  ctx.fillStyle = '#000';
-  ctx.font = '4px monospace';
-  ctx.textAlign = 'center';
-  ctx.fillText(name.substring(0,3).toUpperCase(), x+1, y-28);
-  rect(x-8,y+6,8,6, '#1a1a1a');
-  rect(x+2,y+6,8,6, '#1a1a1a');
-}
-
-function drawCustomer(x, y, phase) {
-  if (phase < 1) return;
-  const shake = phase === 2 ? Math.sin(frameCount*0.2)*1 : 0;
-  // Raincoat customer
-  rect(x-8+shake,y-44,16,30, '#4a3a2a');
-  rect(x-6+shake,y-14,12,20, '#3a2a1a');
-  rect(x-6+shake,y-60,12,18, '#d0b890');
-  rect(x-5+shake,y-62,10,6, '#4a3a2a'); // hat brim
-  rect(x-4+shake,y-68,8,8, '#3a2a1a');  // hat top
-  rect(x-3+shake,y-52,2,3, '#2a1a0a');
-  rect(x+2+shake,y-52,2,3, '#2a1a0a');
-  // beer in hand
-  rect(x+8+shake,y-20,8,16, '#8a6a20');
-  rect(x+9+shake,y-22,6,4, '#a08030');
-  rect(x-8+shake,y+6,8,7, '#2a2010');
-  rect(x+2+shake,y+6,8,7, '#2a2010');
-}
-
-// ─── HUD ──────────────────────────────────────────────────────────────────────
-function drawHUD() {
-  // Clock
-  const hStr = String(game.hour).padStart(2,'0');
-  const mStr = String(game.minute).padStart(2,'0');
-  rect(10,10,100,22, C.uiBox, C.uiBorder);
-  text(`${hStr}:${mStr}`, 20, 26, C.text, 12);
-
-  // Day
-  rect(120,10,80,22, C.uiBox, C.uiBorder);
-  text(`TAG ${game.day}`, 130, 26, C.textDim, 11);
-
-  // Money
-  rect(540,10,90,22, C.uiBox, C.uiBorder);
-  text(`€ ${game.money}`, 550, 26, C.green, 12);
-
-  // Coworker status
-  rect(10,440,300,32, C.uiBox, C.uiBorder);
-  ctx.fillStyle = C.textDim;
-  ctx.font = '9px monospace';
-  ctx.textAlign = 'left';
-  ctx.fillText('PERSONAL:', 18, 452);
-  ['Thomas','Jana'].forEach((name,i) => {
-    const present = game.coworkersPresent.includes(name);
-    ctx.fillStyle = present ? C.green : C.red;
-    ctx.fillText(name + (present ? ' ✓' : ' ✗'), 18+i*120, 465);
-  });
-
-  // Vignette
-  const vig = ctx.createRadialGradient(320,240,80,320,240,400);
-  vig.addColorStop(0, 'transparent');
-  vig.addColorStop(1, 'rgba(0,0,0,0.7)');
-  ctx.fillStyle = vig;
-  ctx.fillRect(0,0,640,480);
-}
-
-// ─── DIALOGUE BOX ─────────────────────────────────────────────────────────────
-function drawDialogueBox() {
-  if (!dialogBox) return;
-  const line = dialogLines[dialogIndex];
-  const y = 370;
-
-  rect(20, y, 600, 95, 'rgba(0,0,0,0.92)', '#505050', 1);
-  // Speaker name
-  if (line.speaker) {
-    rect(20, y-20, 160, 22, 'rgba(0,0,0,0.9)', '#505050', 1);
-    ctx.fillStyle = line.color || C.text;
-    ctx.font = 'bold 11px monospace';
-    ctx.textAlign = 'left';
-    ctx.fillText(line.speaker, 30, y-5);
-  }
-
-  // Typed text
-  const shown = line.text.substring(0, dialogTyped|0);
-  ctx.fillStyle = C.text;
-  ctx.font = '11px monospace';
-  ctx.textAlign = 'left';
-  // word wrap
-  const words = shown.split(' ');
-  let row = '', rows = [];
+};
+function wrapText(str, maxW) {
+  const words = str.split(' ');
+  const lines = [];
+  let cur = '';
   for (const w of words) {
-    const test = row + (row?'':'')+w+' ';
-    if (ctx.measureText(test).width > 560) { rows.push(row); row = w+' '; }
-    else row = test;
+    const test = cur + (cur ? ' ' : '') + w;
+    if (ctx.measureText(test).width > maxW) { lines.push(cur); cur = w; }
+    else cur = test;
   }
-  rows.push(row);
-  rows.slice(0,4).forEach((r,i) => {
-    ctx.fillText(r, 32, y+18+i*18);
-  });
-
-  // Blink continue indicator
-  if (dialogTyped >= line.text.length && Math.floor(frameCount/20)%2===0) {
-    ctx.fillStyle = C.textDim;
-    ctx.fillText('▼', 604, y+80);
-  }
+  lines.push(cur);
+  return lines;
 }
 
-// ─── BOOT SCREEN ─────────────────────────────────────────────────────────────
+// ── DIALOGUE ─────────────────────────────────────────────────────────────────
+let dlg = null; // { lines, idx, typed, timer, onDone }
+
+function startDlg(lines, onDone) {
+  dlg = { lines, idx: 0, typed: 0, timer: 0, onDone: onDone || null };
+  state = S.DIALOGUE;
+}
+function advanceDlg() {
+  if (!dlg) return;
+  const line = dlg.lines[dlg.idx];
+  if (dlg.typed < line.text.length) { dlg.typed = line.text.length; return; }
+  dlg.idx++;
+  if (dlg.idx >= dlg.lines.length) {
+    const cb = dlg.onDone;
+    dlg = null;
+    state = S.GAME;
+    if (cb) cb();
+  } else {
+    dlg.typed = 0; dlg.timer = 0;
+  }
+}
+function drawDlg() {
+  if (!dlg) return;
+  const line = dlg.lines[dlg.idx];
+  ctx.font = '11px monospace';
+  const shown = line.text.substring(0, dlg.typed | 0);
+  const rows = wrapText(shown, 555);
+
+  r(20, 368, 600, 100, 'rgba(0,0,0,0.93)', C.uib);
+  if (line.speaker) {
+    r(20, 346, 180, 24, 'rgba(0,0,0,0.9)', C.uib);
+    ctx.fillStyle = line.color || C.text;
+    ctx.font = 'bold 11px monospace'; ctx.textAlign = 'left';
+    ctx.fillText(line.speaker, 30, 362);
+  }
+  ctx.fillStyle = C.text; ctx.font = '11px monospace'; ctx.textAlign = 'left';
+  rows.slice(0, 4).forEach((row, i) => ctx.fillText(row, 32, 388 + i * 19));
+  if (dlg.typed >= line.text.length && Math.floor(frameCount / 18) % 2 === 0) {
+    ctx.fillStyle = C.dim; ctx.fillText('▼', 604, 458);
+  }
+  // type speed
+  dlg.typed = Math.min(line.text.length, dlg.typed + (line.spd || 1.4));
+}
+
+// ── GAME WORLD STATE ──────────────────────────────────────────────────────────
+let G = {};
+function resetG() {
+  G = {
+    phase: 0,       // story phase
+    phaseT: 0,      // timer within phase
+    hour: 22, min: 0,
+    money: 50,
+    flicker: 1.0, flickT: 0,
+    dark: false,          // lights out?
+    flashlight: false,    // torchlight on?
+    playerX: 280, playerY: 330,
+    managerX: 510, managerY: 310, managerAlive: true, managerVisible: true,
+    janaX: 390, janaY: 325, janaGone: false,
+    thomasGone: false,
+    customerX: -80, customerVisible: false, customerAtCounter: false,
+    beerOnCounter: false,
+    figureX: 700, figureVisible: false, figureRunning: false,
+    corpseVisible: false,
+    corpseOutside: false,
+    managerDead: false,
+    escaping: false,
+    playerRunX: 0,
+    shake: 0,
+    overlay: null, // {color, alpha}
+  };
+}
+
+// ── BOOT ─────────────────────────────────────────────────────────────────────
+let bootA = 0, bootPhase = 0;
 function drawBoot() {
-  ctx.fillStyle = '#000';
-  ctx.fillRect(0,0,640,480);
-
-  if (titlePhase === 0) {
-    // "PS2" style startup
-    bootAlpha = Math.min(1, bootAlpha + 0.01);
-    ctx.globalAlpha = bootAlpha;
-    ctx.fillStyle = '#a0a0c0';
-    ctx.font = 'bold 32px monospace';
-    ctx.textAlign = 'center';
-    ctx.fillText('SPIELEWELT 2', 320, 220);
-    ctx.font = '12px monospace';
-    ctx.fillStyle = '#505070';
-    ctx.fillText('© 2003 Horror Entertainment', 320, 260);
+  ctx.fillStyle = '#000'; ctx.fillRect(0,0,640,480);
+  if (bootPhase === 0) {
+    bootA = Math.min(1, bootA + 0.012);
+    ctx.globalAlpha = bootA;
+    ctx.fillStyle = '#9090b8'; ctx.font = 'bold 36px monospace'; ctx.textAlign = 'center';
+    ctx.fillText('HORRORWELT 2', 320, 210);
+    ctx.fillStyle = '#404060'; ctx.font = '12px monospace';
+    ctx.fillText('© 2003 Midnight Studios GmbH', 320, 255);
     ctx.globalAlpha = 1;
-    if (bootAlpha >= 1 && frameCount > 120) {
-      titlePhase = 1;
-      bootAlpha = 1;
-      frameCount = 0;
-    }
-  } else if (titlePhase === 1) {
-    bootAlpha = Math.max(0, bootAlpha - 0.02);
-    ctx.globalAlpha = bootAlpha;
-    ctx.fillStyle = '#a0a0c0';
-    ctx.font = 'bold 32px monospace';
-    ctx.textAlign = 'center';
-    ctx.fillText('SPIELEWELT 2', 320, 220);
+    if (bootA >= 1 && frameCount > 130) { bootPhase = 1; }
+  } else {
+    bootA = Math.max(0, bootA - 0.018);
+    ctx.globalAlpha = bootA;
+    ctx.fillStyle = '#9090b8'; ctx.font = 'bold 36px monospace'; ctx.textAlign = 'center';
+    ctx.fillText('HORRORWELT 2', 320, 210);
     ctx.globalAlpha = 1;
-    if (bootAlpha <= 0) {
-      titlePhase = 2;
-      frameCount = 0;
-      state = STATE.TITLE;
-    }
+    if (bootA <= 0) { state = S.TITLE; frameCount = 0; }
   }
 }
 
-// ─── TITLE SCREEN ─────────────────────────────────────────────────────────────
-let titlePulse = 0;
+// ── TITLE ─────────────────────────────────────────────────────────────────────
+let titleA = 0;
 function drawTitle() {
-  titleAlpha = Math.min(1, titleAlpha + 0.015);
-  titlePulse += 0.04;
-  ctx.globalAlpha = titleAlpha;
+  titleA = Math.min(1, titleA + 0.014);
+  ctx.globalAlpha = titleA;
+  ctx.fillStyle = '#050004'; ctx.fillRect(0,0,640,480);
 
-  // Dark background with red tint
-  const bg = ctx.createRadialGradient(320,240,0,320,240,400);
-  bg.addColorStop(0, '#0a0008');
-  bg.addColorStop(1, '#000000');
-  ctx.fillStyle = bg;
-  ctx.fillRect(0,0,640,480);
+  // blood drip silhouette
+  ctx.fillStyle = 'rgba(70,0,0,0.35)';
+  ctx.beginPath(); ctx.arc(500,90,55,0,Math.PI*2); ctx.fill();
+  ctx.fillRect(496,90,8,130);
+  ctx.beginPath(); ctx.arc(510,220,18,0,Math.PI*2); ctx.fill();
 
-  // Blood splatter silhouette (abstract)
-  ctx.fillStyle = 'rgba(80,0,0,0.3)';
-  ctx.beginPath();
-  ctx.arc(480, 100, 60, 0, Math.PI*2); ctx.fill();
-  ctx.beginPath();
-  ctx.arc(500, 160, 30, 0, Math.PI*2); ctx.fill();
-  ctx.fillRect(474, 100, 8, 100);
-
-  // Game title
-  ctx.shadowColor = '#aa0000';
-  ctx.shadowBlur = 20;
-  ctx.fillStyle = '#ffffff';
-  ctx.font = 'bold 56px monospace';
-  ctx.textAlign = 'center';
-  ctx.fillText('NACHTSCHICHT', 320, 180);
+  ctx.shadowColor = '#880000'; ctx.shadowBlur = 24;
+  ctx.fillStyle = '#ffffff'; ctx.font = 'bold 60px monospace'; ctx.textAlign = 'center';
+  ctx.fillText('NACHTSCHICHT', 320, 175);
   ctx.shadowBlur = 0;
 
-  ctx.fillStyle = '#aa3030';
-  ctx.font = '16px monospace';
-  ctx.fillText('Eine Geschichte aus der Tankstelle', 320, 215);
+  ctx.fillStyle = '#882020'; ctx.font = '15px monospace';
+  ctx.fillText('Ein Tankstellen-Horror', 320, 210);
 
-  // Subtitle / tagline
-  ctx.fillStyle = '#505050';
-  ctx.font = '11px monospace';
-  ctx.fillText('Niemand verlässt die Schicht...',320, 250);
+  ctx.fillStyle = '#383028'; ctx.font = '11px monospace';
+  ctx.fillText('Niemand verlässt die Schicht alive.', 320, 248);
 
-  // Press start (pulsing)
-  const pulse = 0.5 + Math.sin(titlePulse)*0.5;
-  ctx.fillStyle = `rgba(200,200,180,${pulse})`;
-  ctx.font = '14px monospace';
-  ctx.fillText('[ ENTER ] Starten', 320, 320);
+  const pulse = 0.4 + Math.sin(frameCount * 0.05) * 0.4;
+  ctx.fillStyle = `rgba(200,190,160,${pulse})`; ctx.font = '13px monospace';
+  ctx.fillText('[ ENTER ] oder Klicken zum Starten', 320, 322);
 
-  // Version / memory card
-  ctx.fillStyle = '#303030';
-  ctx.font = '10px monospace';
-  ctx.fillText('SPEICHERKARTE 1: WIRD GESPEICHERT...', 320, 460);
+  ctx.fillStyle = '#282018'; ctx.font = '10px monospace';
+  ctx.fillText('SPEICHERKARTE 1: BEREIT', 320, 462);
 
   ctx.globalAlpha = 1;
-  addPixelNoise(0.02);
+  noise(0.018);
 }
 
-// ─── GAME SEQUENCE ────────────────────────────────────────────────────────────
-let gamePhase = 0;
-// 0 = normal shift start
-// 1 = thomas missing
-// 2 = manager pays / acts weird
-// 3 = customer arrives
-// 4 = customer dialogue
-// 5 = post-dialogue
+// ── SCENE DRAW ───────────────────────────────────────────────────────────────
+function drawGasStation() {
+  const fl = G.dark ? 0 : G.flicker;
 
-let phaseTimer = 0;
-let managerX = 500;
-let managerVisible = false;
-let customerX = 80;
-let customerVisible = false;
-let beerOnCounter = false;
-let lightFlickerTimer = 0;
+  // Sky through windows
+  ctx.fillStyle = C.sky; ctx.fillRect(0,0,640,480);
 
+  // Back wall
+  r(0, 75, 640, 265, C.wall);
+
+  // === BIG WINDOW LEFT ===
+  r(45, 88, 240, 130, '#020208');
+  r(43, 86, 244, 134, 'transparent', '#141420', 2);
+  r(164, 86, 4, 134, '#141420');
+  r(43, 152, 244, 4, '#141420');
+  // stars
+  ctx.fillStyle = 'rgba(180,180,255,0.5)';
+  [[65,100],[90,95],[120,112],[148,97],[175,108],[205,98],[225,118],[250,105]].forEach(([x,y])=>ctx.fillRect(x,y,1,1));
+  // parking lot distant glow
+  const pwg = ctx.createLinearGradient(45,200,45,220);
+  pwg.addColorStop(0,'rgba(255,230,100,0.07)'); pwg.addColorStop(1,'transparent');
+  ctx.fillStyle=pwg; ctx.fillRect(45,200,240,20);
+
+  // === FLUORESCENT LIGHTS ===
+  if (fl > 0) {
+    r(90,75,180,7,`rgba(255,252,210,${0.07*fl})`);
+    r(370,75,180,7,`rgba(255,252,210,${0.07*fl})`);
+    // cones
+    const c1=ctx.createLinearGradient(90,82,270,300);
+    c1.addColorStop(0,`rgba(255,250,190,${0.07*fl})`); c1.addColorStop(1,'rgba(255,250,190,0)');
+    ctx.fillStyle=c1; ctx.beginPath(); ctx.moveTo(90,82); ctx.lineTo(270,82);
+    ctx.lineTo(320,310); ctx.lineTo(40,310); ctx.closePath(); ctx.fill();
+    const c2=ctx.createLinearGradient(370,82,550,300);
+    c2.addColorStop(0,`rgba(255,250,190,${0.07*fl})`); c2.addColorStop(1,'rgba(255,250,190,0)');
+    ctx.fillStyle=c2; ctx.beginPath(); ctx.moveTo(370,82); ctx.lineTo(550,82);
+    ctx.lineTo(600,310); ctx.lineTo(320,310); ctx.closePath(); ctx.fill();
+  }
+
+  // === SHELVES (RIGHT SIDE) ===
+  r(445,98,175,14,C.shelf); r(445,136,175,14,C.shelf); r(445,174,175,14,C.shelf);
+  // items on shelves
+  const sc=['#3a5878','#784040','#507840','#786040'];
+  for(let i=0;i<7;i++){
+    r(449+i*22,85,14,13,sc[i%4]); r(451+i*22,83,10,4,'#707070');
+  }
+  for(let i=0;i<7;i++){
+    r(449+i*22,122,14,13,sc[(i+2)%4]); r(451+i*22,120,10,4,'#707070');
+  }
+  for(let i=0;i<5;i++){
+    r(449+i*30,155,12,19,'#1e3e1e'); r(452+i*30,153,6,4,'#0e2e0e');
+  }
+
+  // === FLOOR ===
+  const fg=ctx.createLinearGradient(0,340,0,480);
+  fg.addColorStop(0,'#0c0c1a'); fg.addColorStop(1,'#06060e');
+  ctx.fillStyle=fg; ctx.fillRect(0,340,640,140);
+  ctx.strokeStyle='rgba(255,255,255,0.035)'; ctx.lineWidth=1;
+  for(let i=0;i<640;i+=64){ctx.beginPath();ctx.moveTo(i,340);ctx.lineTo(i,480);ctx.stroke();}
+  for(let j=340;j<480;j+=46){ctx.beginPath();ctx.moveTo(0,j);ctx.lineTo(640,j);ctx.stroke();}
+
+  // === COUNTER ===
+  r(0,288,432,64,C.counter); r(0,283,432,10,C.counterT);
+  r(4,283,55,10,'#2e221a'); r(62,283,362,10,'#2e221a');
+  // register
+  r(318,236,94,50,'#141420'); r(320,238,90,32,'#080812');
+  r(324,242,82,24,'#001808');
+  ctx.fillStyle='#00ff44'; ctx.font='8px monospace'; ctx.textAlign='left';
+  ctx.fillText(`EUR ${G.money}.00`, 328,258);
+
+  // === BACK ROOM DOOR ===
+  r(566,120,68,222,'#020208'); r(564,118,70,224,'transparent','#141420',2);
+  r(564,118,5,224,'#000006');
+  ctx.fillStyle='#1e1e2e'; ctx.fillRect(570,230,7,18);
+  ctx.fillStyle='#5a5060'; ctx.font='7px monospace'; ctx.textAlign='center';
+  ctx.fillText('LAGER', 600,115);
+
+  // === ENTRANCE DOOR ===
+  r(15,152,90,190,'#03040c'); r(13,150,92,192,'transparent','#141420',2);
+  r(13,150,5,192,'#000');
+  ctx.fillStyle='#1e1e2e'; ctx.fillRect(96,240,7,18);
+  ctx.fillStyle='rgba(18,170,70,0.55)'; ctx.font='7px monospace'; ctx.textAlign='center';
+  ctx.fillText('EINGANG', 59,147);
+
+  // floor shadow under entrance door
+  const ds=ctx.createLinearGradient(15,342,15,390);
+  ds.addColorStop(0,'rgba(0,0,0,0.65)'); ds.addColorStop(1,'transparent');
+  ctx.fillStyle=ds; ctx.fillRect(15,342,90,50);
+
+  // === BEER ON COUNTER ===
+  if (G.beerOnCounter) {
+    r(278,270,18,22,'#7a5e18'); r(280,268,14,7,'#9a7a28');
+    r(284,266,6,4,'#c0c0c0');
+  }
+
+  // === CORPSE ===
+  if (G.corpseVisible && !G.corpseOutside) {
+    // In the back room area (right side on floor)
+    drawCorpse(555,420);
+  }
+
+  // === FIGURE IN WINDOW ===
+  if (G.figureVisible) {
+    drawFigure(G.figureX, 155);
+  }
+}
+
+function drawCorpse(x, y) {
+  // body
+  r(x-30,y-8,60,18,'#1a2840');
+  r(x-28,y+10,55,12,'#141e30');
+  // blood pool
+  ctx.fillStyle=C.blood;
+  ctx.beginPath(); ctx.ellipse(x,y+18,35,12,0,0,Math.PI*2); ctx.fill();
+  // head
+  r(x+22,y-16,16,16,'#b09070');
+  // eyes open (X marks)
+  ctx.fillStyle='#800000'; ctx.font='8px monospace'; ctx.textAlign='center';
+  ctx.fillText('X X', x+30, y-6);
+  // arm stretched
+  r(x-50,y-4,22,8,'#b09070');
+}
+
+function drawFigure(x, y) {
+  // Shadowy silhouette — tall, menacing
+  const wobble = Math.sin(frameCount * 0.08) * 2;
+  ctx.globalAlpha = 0.85;
+  // body
+  r(x-10,y-55+wobble,20,38,'#020204');
+  r(x-8,y-17+wobble,16,22,'#030305');
+  // head
+  r(x-8,y-72+wobble,16,18,'#010103');
+  // glowing eyes
+  const eg = 0.6+Math.sin(frameCount*0.12)*0.3;
+  r(x-4,y-64+wobble,4,4,`rgba(200,20,20,${eg})`);
+  r(x+2,y-64+wobble,4,4,`rgba(200,20,20,${eg})`);
+  // long arms
+  r(x-24,y-42+wobble,14,6,'#020204');
+  r(x+10,y-42+wobble,14,6,'#020204');
+  // blade / weapon glint
+  const gi = 0.3+Math.sin(frameCount*0.2)*0.4;
+  r(x+18,y-44+wobble,3,20,`rgba(180,180,220,${gi})`);
+  ctx.globalAlpha = 1;
+}
+
+function drawPlayer(x, y) {
+  r(x-7,y-42,14,28,'#203258');
+  r(x-6,y-14,12,20,'#161e30');
+  r(x-6,y-58,12,16,'#c8a070');
+  r(x-6,y-60,12,6,'#301e08');
+  r(x-3,y-52,2,2,'#181818');
+  r(x+2,y-52,2,2,'#181818');
+  r(x-4,y-34,10,6,'#fff');
+  ctx.fillStyle='#000'; ctx.font='4px monospace'; ctx.textAlign='center';
+  ctx.fillText('ICH',x+1,y-29);
+  r(x-8,y+6,8,7,'#181818'); r(x+2,y+6,8,7,'#181818');
+  // flashlight beam
+  if (G.flashlight) {
+    const fl=ctx.createRadialGradient(x,y-30,0,x,y-30,120);
+    fl.addColorStop(0,'rgba(255,255,200,0.18)');
+    fl.addColorStop(0.5,'rgba(255,255,200,0.06)');
+    fl.addColorStop(1,'rgba(255,255,200,0)');
+    ctx.fillStyle=fl; ctx.fillRect(x-120,y-150,240,200);
+  }
+}
+
+function drawManager(x, y, dead=false) {
+  const wb = dead ? 0 : Math.sin(frameCount*0.04)*1.5;
+  if (dead) {
+    // slumped body
+    r(x-28,y-8,56,18,'#141420');
+    r(x-26,y+10,50,14,'#101018');
+    r(x+18,y-20,14,18,'#b09070');
+    ctx.fillStyle=C.blood;
+    ctx.beginPath(); ctx.ellipse(x,y+18,38,14,0,0,Math.PI*2); ctx.fill();
+    // gunshot wound glow
+    r(x+20,y-15,6,6,'rgba(180,20,20,0.7)');
+    return;
+  }
+  r(x-9,y-46+wb,18,32,'#101018');
+  r(x-7,y-14+wb,14,22,'#0c0c14');
+  r(x-7,y-64+wb,14,20,'#a08868');
+  r(x-7,y-66+wb,14,6,'#080808');
+  // red eyes
+  const eg=0.5+Math.sin(frameCount*0.09)*0.35;
+  r(x-3,y-56+wb,4,4,`rgba(190,30,30,${eg})`);
+  r(x+3,y-56+wb,4,4,`rgba(190,30,30,${eg})`);
+  r(x-1,y-42+wb,3,22,'#400000'); // tie
+  r(x+10,y-32+wb,6,10,'#a08868');
+  r(x-6,y-38+wb,14,6,'#b09010');
+  ctx.fillStyle='#000'; ctx.font='4px monospace'; ctx.textAlign='center';
+  ctx.fillText('MGR',x+1,y-34+wb);
+  r(x-10,y+8+wb,9,7,'#060606'); r(x+2,y+8+wb,10,7,'#060606');
+}
+
+function drawJana(x, y) {
+  r(x-7,y-42,14,28,'#2e4e3a');
+  r(x-6,y-14,12,20,'#182018');
+  r(x-6,y-58,12,16,'#c8a870');
+  r(x-6,y-60,12,6,'#4a2e18');
+  r(x-3,y-52,2,2,'#181818'); r(x+2,y-52,2,2,'#181818');
+  r(x-4,y-34,10,6,'#fff');
+  ctx.fillStyle='#000'; ctx.font='4px monospace'; ctx.textAlign='center';
+  ctx.fillText('JANA',x+1,y-29);
+  r(x-8,y+6,8,7,'#181818'); r(x+2,y+6,8,7,'#181818');
+}
+
+function drawCustomer(x, y) {
+  const sh = G.customerAtCounter ? Math.sin(frameCount*0.15)*0.5 : 0;
+  r(x-9+sh,y-46,18,32,'#3a2a1a');
+  r(x-7+sh,y-14,14,22,'#2a1c10');
+  r(x-7+sh,y-62,14,20,'#c8a878');
+  r(x-6+sh,y-64,12,6,'#3a2a1a');
+  r(x-5+sh,y-70,10,10,'#2a1a0a');
+  r(x-3+sh,y-54,3,4,'#201008'); r(x+2+sh,y-54,3,4,'#201008');
+  if (G.customerAtCounter) {
+    r(x+9+sh,y-22,10,18,'#806018'); r(x+10+sh,y-24,8,8,'#a07a20');
+    r(x+12+sh,y-26,4,5,'#b0b0b0');
+  }
+  r(x-10+sh,y+8,9,8,'#1e1608'); r(x+2+sh,y+8,9,8,'#1e1608');
+}
+
+function drawHUD() {
+  const h = String(G.hour).padStart(2,'0');
+  const m = String(G.min).padStart(2,'0');
+  r(10,10,104,24,C.ui,C.uib);
+  t(`${h}:${m}`,20,27,C.text,12);
+
+  r(540,10,90,24,C.ui,C.uib);
+  t(`EUR ${G.money}`,548,27,C.green,12);
+
+  if (!G.thomasGone || !G.janaGone) {
+    r(10,444,260,30,C.ui,C.uib);
+    ctx.fillStyle=C.dim; ctx.font='9px monospace'; ctx.textAlign='left';
+    ctx.fillText('PERSONAL:',18,456);
+    ctx.fillStyle=G.thomasGone?C.red:C.green;
+    ctx.fillText('Thomas'+(G.thomasGone?' ✗':' ✓'),18,468);
+    ctx.fillStyle=G.janaGone?C.red:C.green;
+    ctx.fillText('Jana'+(G.janaGone?' ✗':' ✓'),108,468);
+  }
+
+  // vignette
+  const v=ctx.createRadialGradient(320,240,70,320,240,380);
+  v.addColorStop(0,'transparent'); v.addColorStop(1,'rgba(0,0,0,0.72)');
+  ctx.fillStyle=v; ctx.fillRect(0,0,640,480);
+}
+
+// ── DARKNESS OVERLAY ─────────────────────────────────────────────────────────
+function drawDark() {
+  ctx.fillStyle=`rgba(0,0,0,${G.dark?0.92:0})`;
+  ctx.fillRect(0,0,640,480);
+}
+
+// ── SCREEN SHAKE ──────────────────────────────────────────────────────────────
+function applyShake() {
+  if (G.shake > 0) {
+    const sx=(Math.random()-0.5)*G.shake;
+    const sy=(Math.random()-0.5)*G.shake;
+    ctx.translate(sx,sy);
+    G.shake *= 0.85;
+    if (G.shake < 0.5) G.shake = 0;
+  }
+}
+
+// ── STORY ENGINE ─────────────────────────────────────────────────────────────
 function initGame() {
-  gamePhase = 0;
-  phaseTimer = 0;
-  game.hour = 22;
-  game.minute = 0;
-  game.day = 1;
-  game.money = 0;
-  game.coworkersPresent = ['Thomas', 'Jana'];
-  managerVisible = true;
-  managerX = 500;
-  customerVisible = false;
-  customerX = -60;
-  beerOnCounter = false;
-  game.customerPhase = 0;
-  game.ambientFlicker = 1.0;
-  state = STATE.GAME;
-
-  // Intro message
+  resetG();
+  state = S.GAME;
+  G.phase = 0; G.phaseT = 0;
   setTimeout(() => {
-    startDialogue([
-      { speaker: 'SYSTEM', text: 'Tag 1. 22:00 Uhr. Nachtschicht bei STAR-OIL Tankstelle.', color: '#8080a0' },
-      { speaker: 'ICH', text: 'Alles wie immer. Thomas und Jana sind da. Der Chef... ist auch da. Irgendwie.', color: '#a0c0e0' },
-    ], () => {
-      phaseTimer = 0;
-      gamePhase = 1;
-    });
-  }, 500);
+    startDlg([
+      { speaker:'SYSTEM', text:'Tag 1.  22:00 Uhr.  Nachtschicht bei der STAR-ÖL Tankstelle.', color:'#7070a0' },
+      { speaker:'ICH', text:'Alles wie immer. Thomas und Jana sind da. Der Manager auch. Irgendwie.', color:'#90b8d8' },
+      { speaker:'SYSTEM', text:'Der Manager gibt mir jeden Abend persönlich meinen Tageslohn. 50 Euro. Cash. Er sagt nie viel dabei.', color:'#7070a0' },
+      { speaker:'ICH', text:'Ist halt so. Hauptsache das Geld kommt.', color:'#90b8d8' },
+    ], () => { G.phase = 1; G.phaseT = 0; });
+  }, 400);
 }
 
-function updateGamePhase() {
-  phaseTimer++;
+let seq = []; // scheduled story beats
+function schedulePhase(phase, delay, fn) {
+  seq.push({ phase, delay, fn, done: false });
+}
 
-  // Time passes
-  if (phaseTimer % 180 === 0) {
-    game.minute += 15;
-    if (game.minute >= 60) {
-      game.minute = 0;
-      game.hour = (game.hour + 1) % 24;
-    }
-    // Light flicker at certain hours
-    if (game.hour === 23 || game.hour === 0 || game.hour === 1) {
-      if (Math.random() < 0.3) lightFlickerTimer = 30;
-    }
+// Story runs from updateGame() each frame when state===GAME
+function updateGame() {
+  G.phaseT++;
+
+  // Clock
+  if (G.phaseT % 200 === 0) {
+    G.min += 15;
+    if (G.min >= 60) { G.min = 0; G.hour = (G.hour+1)%24; }
   }
 
-  if (lightFlickerTimer > 0) {
-    lightFlickerTimer--;
-    game.ambientFlicker = Math.random() < 0.5 ? 0.2 : 1.0;
-  } else {
-    game.ambientFlicker = 1.0;
+  // Ambient flicker
+  if (G.flickT > 0) {
+    G.flickT--;
+    G.flicker = Math.random() < 0.5 ? 0.15 : 1.0;
+  } else { G.flicker = 1.0; }
+
+  // ─── PHASE 1: Thomas verschwindet ───────────────────────────────────────
+  if (G.phase === 1 && G.phaseT > 280) {
+    G.thomasGone = true;
+    G.phase = 2; G.phaseT = 0;
+    G.flickT = 20;
+    startDlg([
+      { speaker:'SYSTEM', text:'Thomas ist weg. Niemand hat ihn gehen sehen. Sein Kaffee steht noch warm auf dem Tresen.', color:'#7070a0' },
+      { speaker:'JANA', text:'Hast du Thomas gesehen? Ich find ihn nirgendwo...', color:'#80c880' },
+      { speaker:'ICH', text:'Nein. Vielleicht auf der Toilette?', color:'#90b8d8' },
+      { speaker:'JANA', text:'Die Tür war offen. Keine Ahnung...', color:'#80c880' },
+    ], () => { G.phase = 3; G.phaseT = 0; });
   }
 
-  // Phase 1: Thomas disappears
-  if (gamePhase === 1 && phaseTimer > 300) {
-    gamePhase = 2;
-    game.coworkersPresent = game.coworkersPresent.filter(c => c !== 'Thomas');
-    startDialogue([
-      { speaker: 'SYSTEM', text: 'Thomas ist... weg. Niemand hat ihn gehen sehen. Sein Kaffee steht noch auf dem Tresen.', color: '#8080a0' },
-      { speaker: 'JANA', text: 'Hast du Thomas gesehen? Ich find ihn nirgends...', color: '#a0e0a0' },
-      { speaker: 'ICH', text: 'Nein. Vielleicht auf der Toilette?', color: '#a0c0e0' },
-      { speaker: 'JANA', text: 'Die Tür war offen. Ich weiß nicht...', color: '#a0e0a0' },
+  // ─── PHASE 3: Manager zahlt, verhält sich komisch ───────────────────────
+  if (G.phase === 3 && G.phaseT > 220) {
+    G.phase = 4; G.phaseT = 0;
+    G.managerX = 470; G.managerVisible = true;
+    startDlg([
+      { speaker:'MANAGER', text:'...', color:'#b03030' },
+      { speaker:'MANAGER', text:'Hier. Dein Geld.', color:'#b03030' },
+      { speaker:'ICH', text:'[Er legt die Scheine stumm auf den Tresen. Seine Hände zittern ein bisschen. Er lächelt nicht.]', color:'#484038' },
+      { speaker:'ICH', text:'Danke... Ist alles okay bei Ihnen?', color:'#90b8d8' },
+      { speaker:'MANAGER', text:'...Alles bestens. Arbeite weiter.', color:'#b03030', spd:0.8 },
     ], () => {
-      phaseTimer = 0;
-      gamePhase = 3;
-    });
-  }
-
-  // Phase 3: Manager pays, acts weird
-  if (gamePhase === 3 && phaseTimer > 240) {
-    gamePhase = 4;
-    managerVisible = true;
-    managerX = 480;
-    startDialogue([
-      { speaker: 'MANAGER', text: '...', color: '#c04040' },
-      { speaker: 'MANAGER', text: 'Hier. Dein Tageslohn.', color: '#c04040' },
-      { speaker: 'ICH', text: '[Er legt das Geld schweigend auf den Tresen. Seine Hände zittern leicht. Er lächelt nicht.]', color: '#606060' },
-      { speaker: 'ICH', text: 'Danke... alles okay bei Ihnen?', color: '#a0c0e0' },
-      { speaker: 'MANAGER', text: '...Alles bestens. Arbeite weiter.', color: '#c04040' },
-    ], () => {
-      game.money += 50;
-      game.managerPaid = true;
-      managerX = 560;
-      phaseTimer = 0;
-      gamePhase = 5;
-      // Jana also disappears shortly after
+      G.money += 50;
+      G.managerX = 555;
+      G.phase = 5; G.phaseT = 0;
+      // Jana weg nach kurzer Zeit
       setTimeout(() => {
-        if (gamePhase === 5) {
-          game.coworkersPresent = game.coworkersPresent.filter(c => c !== 'Jana');
-          startDialogue([
-            { speaker: 'SYSTEM', text: 'Jetzt ist auch Jana weg. Das Licht in der Rückzimmer-Tür flackert kurz auf.', color: '#8080a0' },
-            { speaker: 'ICH', text: 'Jana? Jana!!', color: '#a0c0e0' },
-            { speaker: 'SYSTEM', text: '...Keine Antwort. Nur das Summen der Kühlregale.', color: '#8080a0' },
-          ], () => {
-            phaseTimer = 0;
-            gamePhase = 6;
-          });
+        if (G.phase === 5) {
+          G.janaGone = true;
+          G.flickT = 30;
+          startDlg([
+            { speaker:'SYSTEM', text:'Jana ist weg. Einfach so. Ich habe sie nicht mal weggehen sehen.', color:'#7070a0' },
+            { speaker:'ICH', text:'Jana?? JANA!!', color:'#90b8d8', spd:2 },
+            { speaker:'SYSTEM', text:'Stille. Nur das Summen der Kühltheke. Und das Ticken der Uhr.', color:'#7070a0', spd:0.9 },
+          ], () => { G.phase = 6; G.phaseT = 0; });
         }
-      }, 5000);
+      }, 4500);
     });
   }
 
-  // Phase 6: Customer arrives
-  if (gamePhase === 6 && phaseTimer > 360) {
-    gamePhase = 7;
-    customerVisible = true;
-    customerX = -60;
-    game.customerPhase = 1;
-    // Customer walks in
-    const walkIn = setInterval(() => {
-      customerX += 3;
-      if (customerX >= 180) {
-        customerX = 180;
-        clearInterval(walkIn);
-        // Customer walks to shelf, grabs beer
+  // ─── PHASE 6: Kunde kommt ────────────────────────────────────────────────
+  if (G.phase === 6 && G.phaseT > 340) {
+    G.phase = 7; G.phaseT = 0;
+    G.customerVisible = true; G.customerX = -80;
+    // Walk animation
+    const walk = setInterval(() => {
+      G.customerX += 2.5;
+      if (G.customerX >= 170) { G.customerX = 170; clearInterval(walk);
         setTimeout(() => {
-          beerOnCounter = false;
-          game.customerPhase = 1;
           // Move to counter
-          const toCounter = setInterval(() => {
-            customerX += 2;
-            if (customerX >= 250) {
-              customerX = 250;
-              clearInterval(toCounter);
-              beerOnCounter = true;
-              game.customerPhase = 2;
-              // Dialogue
+          const toC = setInterval(() => {
+            G.customerX += 1.8;
+            if (G.customerX >= 248) {
+              G.customerX = 248; G.customerAtCounter = true; clearInterval(toC);
+              G.beerOnCounter = true;
               setTimeout(() => {
-                startDialogue([
-                  { speaker: 'KUNDE', text: 'Weißt du schon über den Mörderer der rum geht und die ganze Zeit Leute in einen Eingang führt und die Leute tötet??', color: '#e0c060' },
-                  { speaker: 'ICH', text: 'Das ist das erste Mal das ich von denen gehört hab.', color: '#a0c0e0' },
-                  { speaker: 'ICH', text: '[Er stellt ein Bier auf die Kasse.]', color: '#606060' },
-                  { speaker: 'KUNDE', text: 'Pass auf dich auf. Die Leute hier in der Gegend... verschwinden.', color: '#e0c060' },
-                  { speaker: 'KUNDE', text: 'Besonders nachts. Besonders... in Tankstellen.', color: '#e0a040' },
-                  { speaker: 'ICH', text: '[Er zahlt. Ich sage nichts. Irgendwas an dem was er gesagt hat... lässt mich nicht los.]', color: '#606060' },
-                  { speaker: 'SYSTEM', text: 'Durch die Glastür sehe ich den Manager. Er steht reglos im Dunkeln. Und beobachtet mich.', color: '#8b0000' },
+                startDlg([
+                  { speaker:'KUNDE', text:'Weißt du schon über den Mörderer der rum geht und die ganze Zeit Leute in den Rachen auf einmal stecht und die Leute tötet??', color:'#d0a820', spd:1.2 },
+                  { speaker:'ICH', text:'Das ist das erste Mal das ich von denen gehört hab.', color:'#90b8d8' },
+                  { speaker:'KUNDE', text:'[Er stellt ein Bier auf die Kasse.]', color:'#484038' },
+                  { speaker:'KUNDE', text:'Pass auf dich auf. Die Leute hier in der Gegend... sie verschwinden.', color:'#d0a820', spd:1.0 },
+                  { speaker:'KUNDE', text:'Besonders nachts. Besonders... in Tankstellen.', color:'#c07820', spd:0.85 },
+                  { speaker:'ICH', text:'[Er zahlt. Ich sage nichts. Irgendwas an dem was er gesagt hat lässt mich nicht los.]', color:'#484038' },
                 ], () => {
-                  game.customerPhase = 3;
-                  gamePhase = 8;
-                  phaseTimer = 0;
+                  G.customerVisible = false;
+                  G.beerOnCounter = false;
+                  G.phase = 8; G.phaseT = 0;
                 });
-              }, 800);
+              }, 700);
             }
-          }, 20);
-        }, 1500);
+          }, 16);
+        }, 1200);
       }
     }, 16);
   }
 
-  // Phase 8: Ending tension
-  if (gamePhase === 8 && phaseTimer > 600) {
-    gamePhase = 9;
-    // Screen flicker, manager steps closer
-    lightFlickerTimer = 120;
-    startDialogue([
-      { speaker: 'SYSTEM', text: 'Das Licht flackert. Die Stille ist unerträglich. Die Tür zum Hinterzimmer steht jetzt offen.', color: '#8b0000' },
-      { speaker: 'ICH', text: '...', color: '#a0c0e0' },
-      { speaker: 'MANAGER', text: 'Es ist Zeit für die nächste Schicht.', color: '#c04040' },
-      { speaker: 'SYSTEM', text: '——————— NACHTSCHICHT ENDE ———————', color: '#8b0000' },
+  // ─── PHASE 8: Manager ruft an ────────────────────────────────────────────
+  if (G.phase === 8 && G.phaseT > 400) {
+    G.phase = 9; G.phaseT = 0;
+    G.flickT = 15;
+    startDlg([
+      { speaker:'SYSTEM', text:'Das Handy vibriert. Unbekannte Nummer. Aber das Display zeigt: MANAGER.', color:'#7070a0' },
+      { speaker:'MANAGER', text:'...Kannst du bitte das Hinterzimmer aufräumen.', color:'#b03030', spd:0.8 },
+      { speaker:'ICH', text:'Okay.', color:'#90b8d8' },
+      { speaker:'SYSTEM', text:'[Ich laufe zur Hinterzimmer-Tür. Die Luft riecht... komisch.]', color:'#484038', spd:1.0 },
+    ], () => { G.phase = 10; G.phaseT = 0; });
+  }
+
+  // ─── PHASE 10: Leiche im Hinterzimmer ───────────────────────────────────
+  if (G.phase === 10 && G.phaseT > 80) {
+    G.phase = 11; G.phaseT = 0;
+    G.corpseVisible = true;
+    G.shake = 6;
+    startDlg([
+      { speaker:'ICH', text:'Was zur Hölle ist das?!', color:'#90b8d8', spd:2 },
+      { speaker:'SYSTEM', text:'Auf dem Boden liegt eine Leiche. Frisch. Das Blut ist noch nicht getrocknet.', color:'#8b0000', spd:1.0 },
+      { speaker:'ICH', text:'...Ich muss das weg bringen. Irgendwie.', color:'#90b8d8' },
+      { speaker:'SYSTEM', text:'[Ich trage die Leiche nach draußen. Meine Hände zittern.]', color:'#484038', spd:1.0 },
     ], () => {
-      state = STATE.ENDING;
+      G.corpseVisible = false;
+      G.corpseOutside = true;
+      G.phase = 12; G.phaseT = 0;
     });
   }
-}
 
-// ─── ENDING ───────────────────────────────────────────────────────────────────
-let endAlpha = 0;
-let endTimer = 0;
-function drawEnding() {
-  endTimer++;
-  endAlpha = Math.min(1, endAlpha + 0.005);
-  ctx.fillStyle = '#000';
-  ctx.fillRect(0,0,640,480);
-  ctx.globalAlpha = endAlpha;
-
-  if (endTimer > 120) {
-    ctx.fillStyle = '#400000';
-    ctx.font = 'bold 28px monospace';
-    ctx.textAlign = 'center';
-    ctx.fillText('DU BIST NICHT ALLEIN.', 320, 200);
+  // ─── PHASE 12: Lichter aus — Manager im Dunkel ─────────────────────────
+  if (G.phase === 12 && G.phaseT > 100) {
+    G.phase = 13; G.phaseT = 0;
+    G.dark = true;
+    G.flashlight = true;
+    G.shake = 8;
+    G.flickT = 60;
+    G.managerX = 320; G.managerY = 290;
+    G.managerVisible = true;
+    startDlg([
+      { speaker:'SYSTEM', text:'Als ich wieder reinkomme sind die Lichter aus.', color:'#7070a0', spd:0.9 },
+      { speaker:'ICH', text:'[Ich hole meine Handy-Taschenlampe raus.]', color:'#484038' },
+      { speaker:'SYSTEM', text:'Der Kegel meiner Taschenlampe trifft ihn. Den Manager. Er steht mitten im Dunkeln. Reglos.', color:'#8b0000', spd:0.9 },
+      { speaker:'ICH', text:'Whoah... was machen Sie hier?? Sollten Sie nicht zuhause bei Ihrer Frau sein??', color:'#90b8d8', spd:1.3 },
+      { speaker:'MANAGER', text:'...', color:'#b03030', spd:0.3 },
+      { speaker:'ICH', text:'[Er sagt nichts. Ich gehe näher ran...]', color:'#484038' },
+    ], () => { G.phase = 14; G.phaseT = 0; });
   }
-  if (endTimer > 240) {
-    ctx.fillStyle = '#303030';
-    ctx.font = '14px monospace';
-    ctx.fillText('Aber du wirst es bald sein.', 320, 260);
+
+  // ─── PHASE 14: Manager fällt auf mich ──────────────────────────────────
+  if (G.phase === 14 && G.phaseT > 60) {
+    G.phase = 15; G.phaseT = 0;
+    G.shake = 14;
+    G.managerDead = true;
+    startDlg([
+      { speaker:'SYSTEM', text:'Er kippt nach vorne. Auf mich drauf. Sein Gewicht reißt mich fast um.', color:'#8b0000', spd:0.9 },
+      { speaker:'ICH', text:'...Es war nicht er.', color:'#90b8d8', spd:0.7 },
+      { speaker:'SYSTEM', text:'Der Manager. Auch er — ein Opfer. Er ist tot.', color:'#8b0000', spd:0.85 },
+    ], () => { G.phase = 16; G.phaseT = 0; });
   }
-  if (endTimer > 360) {
-    ctx.fillStyle = '#202020';
-    ctx.font = '11px monospace';
-    ctx.fillText('Thomas. Jana. Du.', 320, 310);
-    ctx.fillText('Immer in dieser Reihenfolge.', 320, 330);
+
+  // ─── PHASE 16: Figur am Fenster ─────────────────────────────────────────
+  if (G.phase === 16 && G.phaseT > 60) {
+    G.phase = 17; G.phaseT = 0;
+    G.figureVisible = true; G.figureX = 80;
+    G.shake = 5;
+    startDlg([
+      { speaker:'SYSTEM', text:'Plötzlich — etwas bewegt sich draußen am Fenster.', color:'#8b0000', spd:0.9 },
+      { speaker:'SYSTEM', text:'Eine Figur. Groß. Dunkel. Sie greift nach der Eingangstür.', color:'#8b0000', spd:0.85 },
+      { speaker:'ICH', text:'Nein... nein nein nein—', color:'#90b8d8', spd:1.8 },
+      { speaker:'SYSTEM', text:'[Ich suche nach einem Ausweg. Die Figur will rein. Die Tür öffnet sich langsam.]', color:'#484038', spd:1.0 },
+    ], () => { G.phase = 18; G.phaseT = 0; });
   }
-  if (endTimer > 480 && Math.floor(endTimer/30)%2===0) {
-    ctx.fillStyle = '#500000';
-    ctx.font = '13px monospace';
-    ctx.fillText('[ ENTER ] Nochmal spielen', 320, 420);
+
+  // ─── PHASE 18: Flucht ────────────────────────────────────────────────────
+  if (G.phase === 18 && G.phaseT > 100) {
+    G.phase = 19; G.phaseT = 0;
+    G.figureRunning = true;
+    G.figureX = 110;
+    G.shake = 10;
+    startDlg([
+      { speaker:'SYSTEM', text:'Die Figur läuft auf mich zu. Ich drehe mich um. Renne.', color:'#8b0000', spd:1.6 },
+      { speaker:'SYSTEM', text:'Aber sie ist schneller.', color:'#8b0000', spd:1.2 },
+      { speaker:'ICH', text:'HILFE — JEMAND HILFE—', color:'#90b8d8', spd:2.5 },
+      { speaker:'SYSTEM', text:'Sie hat mich. Ihre Hand greift mich. Das Messer hebt sich.', color:'#8b0000', spd:0.85 },
+    ], () => { G.phase = 20; G.phaseT = 0; });
   }
-  ctx.globalAlpha = 1;
-  addPixelNoise(0.015);
-}
 
-// ─── MAIN LOOP ────────────────────────────────────────────────────────────────
-function loop() {
-  frameCount++;
-  ctx.clearRect(0,0,640,480);
+  // ─── PHASE 20: Manager rettet mich ──────────────────────────────────────
+  if (G.phase === 20 && G.phaseT > 80) {
+    G.phase = 21; G.phaseT = 0;
+    G.figureVisible = false;
+    G.managerDead = false; // er ist noch halb am Leben
+    G.managerX = 310; G.managerY = 410;
+    G.shake = 18;
+    startDlg([
+      { speaker:'SYSTEM', text:'Ein Schuss. Laut. Trocken. Dann Stille.', color:'#8b0000', spd:1.0 },
+      { speaker:'SYSTEM', text:'Die Figur fällt. Schwer. Auf den Boden.', color:'#8b0000', spd:0.9 },
+      { speaker:'MANAGER', text:'LOS GEH.', color:'#cc2020', spd:2.2 },
+      { speaker:'SYSTEM', text:'Er liegt auf dem Boden. Eine Pistole in der Hand. Ein letzter Atemzug.', color:'#8b0000', spd:0.85 },
+      { speaker:'MANAGER', text:'...l-los... geh...', color:'#802020', spd:0.6 },
+    ], () => {
+      G.phase = 22; G.phaseT = 0;
+      G.escaping = true;
+      G.playerRunX = G.playerX;
+      G.managerDead = true;
+    });
+  }
 
-  if (state === STATE.BOOT) {
-    drawBoot();
-  } else if (state === STATE.TITLE) {
-    drawTitle();
-    addPixelNoise(0.015);
-  } else if (state === STATE.GAME || state === STATE.DIALOGUE || state === STATE.EVENT) {
-    // Draw scene
-    drawScene();
-
-    // Draw coworkers
-    if (game.coworkersPresent.includes('Jana')) drawCoworker(380, 330, 'Jana', true);
-
-    // Draw manager
-    if (managerVisible) {
-      const mx = managerX + Math.sin(frameCount*0.02)*1;
-      drawManager(mx, 310, frameCount);
-    }
-
-    // Draw customer
-    if (customerVisible) {
-      drawCustomer(customerX, 320, game.customerPhase);
-    }
-
-    // Beer on counter
-    if (beerOnCounter) {
-      rect(280, 278, 16, 20, '#8a6820');
-      rect(282, 276, 12, 6, '#a08030');
-    }
-
-    // Draw player
-    drawPlayer(game.playerX, game.playerY);
-
-    // HUD
-    drawHUD();
-
-    // Noise
-    addPixelNoise(0.02);
-
-    // Update game
-    if (state === STATE.GAME) updateGamePhase();
-
-    // Dialogue overlay
-    if (state === STATE.DIALOGUE) drawDialogueBox();
-
-    // Type text
-    if (state === STATE.DIALOGUE && dialogBox) {
-      dialogTimer++;
-      const speed = dialogLines[dialogIndex].speed || 1.5;
-      dialogTyped += speed;
-      if (dialogTyped > dialogLines[dialogIndex].text.length) {
-        dialogTyped = dialogLines[dialogIndex].text.length;
+  // ─── PHASE 22: Flucht draußen ───────────────────────────────────────────
+  if (G.phase === 22) {
+    if (G.escaping) {
+      G.playerX -= 4;
+      if (G.playerX < -60) {
+        G.escaping = false;
+        state = S.ENDING;
       }
     }
+  }
+}
 
-    // Event overlay
-    if (state === STATE.EVENT) {
-      if (eventFading) eventAlpha -= 0.02;
-      ctx.fillStyle = `rgba(0,0,0,${eventAlpha*0.7})`;
-      ctx.fillRect(0,0,640,480);
-      ctx.fillStyle = `rgba(200,50,50,${eventAlpha})`;
-      ctx.font = 'bold 18px monospace';
-      ctx.textAlign = 'center';
-      ctx.fillText(eventMessage, 320, 240);
+// ── ENDING ────────────────────────────────────────────────────────────────────
+let endT = 0, endA = 0;
+function drawEnding() {
+  endT++;
+  endA = Math.min(1, endA + 0.006);
+  ctx.fillStyle = '#000'; ctx.fillRect(0,0,640,480);
+  ctx.globalAlpha = endA;
+
+  if (endT > 100) {
+    ctx.fillStyle = '#380000'; ctx.font='bold 30px monospace'; ctx.textAlign='center';
+    ctx.fillText('Du bist entkommen.', 320, 175);
+  }
+  if (endT > 220) {
+    ctx.fillStyle='#282020'; ctx.font='14px monospace';
+    ctx.fillText('Thomas. Jana. Der Manager.', 320, 245);
+    ctx.fillText('Sie alle sind weg.', 320, 268);
+  }
+  if (endT > 360) {
+    ctx.fillStyle='#200808'; ctx.font='12px monospace';
+    ctx.fillText('Aber der Mörder... man hat ihn nie gefunden.', 320, 320);
+  }
+  if (endT > 480) {
+    ctx.fillStyle='#101010'; ctx.font='11px monospace';
+    ctx.fillText('Und die Schicht bei STAR-ÖL wurde', 320, 368);
+    ctx.fillText('drei Tage später wieder besetzt.', 320, 386);
+  }
+  if (endT > 600 && Math.floor(endT/25)%2===0) {
+    ctx.fillStyle='#500000'; ctx.font='13px monospace';
+    ctx.fillText('[ ENTER ]  Nochmal spielen', 320, 440);
+  }
+  ctx.globalAlpha=1;
+
+  // credits
+  if (endT > 700) {
+    ctx.fillStyle='rgba(20,20,20,0.7)'; ctx.font='9px monospace';
+    ctx.fillText('NACHTSCHICHT  —  Ein PS2 Horror Erlebnis', 320, 470);
+  }
+  noise(0.012);
+}
+
+// ── MAIN LOOP ─────────────────────────────────────────────────────────────────
+function loop() {
+  frameCount++;
+  ctx.save();
+
+  ctx.clearRect(0,0,640,480);
+
+  if (state === S.BOOT) {
+    drawBoot();
+
+  } else if (state === S.TITLE) {
+    drawTitle();
+
+  } else if (state === S.GAME || state === S.DIALOGUE) {
+    applyShake();
+
+    drawGasStation();
+
+    // characters
+    if (!G.janaGone) drawJana(G.janaX, G.janaY);
+    if (G.managerVisible) {
+      if (G.managerDead) drawManager(G.managerX, G.managerY + 40, true);
+      else drawManager(G.managerX, G.managerY);
     }
-  } else if (state === STATE.ENDING) {
+    if (G.customerVisible) drawCustomer(G.customerX, 322);
+
+    // player
+    drawPlayer(G.playerX, G.playerY);
+
+    // dark overlay
+    if (G.dark) drawDark();
+
+    // flashlight re-drawn on top of dark
+    if (G.dark && G.flashlight) {
+      const fl=ctx.createRadialGradient(G.playerX,G.playerY-30,0,G.playerX,G.playerY-30,150);
+      fl.addColorStop(0,'rgba(255,255,200,0.22)');
+      fl.addColorStop(0.55,'rgba(255,255,200,0.07)');
+      fl.addColorStop(1,'rgba(255,255,200,0)');
+      ctx.fillStyle=fl; ctx.fillRect(G.playerX-160,G.playerY-180,320,260);
+      // redraw player in light
+      drawPlayer(G.playerX, G.playerY);
+      if (G.managerVisible && G.managerDead) drawManager(G.managerX, G.managerY+40,true);
+      else if (G.managerVisible) drawManager(G.managerX, G.managerY);
+    }
+
+    drawHUD();
+    noise(0.018);
+
+    if (state === S.GAME) updateGame();
+    if (state === S.DIALOGUE) drawDlg();
+
+  } else if (state === S.ENDING) {
     drawEnding();
   }
 
+  ctx.restore();
   requestAnimationFrame(loop);
 }
 
-// ─── INPUT ────────────────────────────────────────────────────────────────────
+// ── INPUT ──────────────────────────────────────────────────────────────────────
 document.addEventListener('keydown', e => {
-  if (e.key === 'Enter' || e.key === ' ') {
-    if (state === STATE.TITLE) {
-      titleAlpha = 0;
-      state = STATE.GAME;
-      initGame();
-    } else if (state === STATE.DIALOGUE) {
-      advanceDialogue();
-    } else if (state === STATE.ENDING && endTimer > 480) {
-      endAlpha = 0;
-      endTimer = 0;
-      initGame();
-    }
+  const k = e.key;
+  if ((k==='Enter'||k===' ')) {
+    if (state===S.TITLE) { titleA=0; initGame(); }
+    else if (state===S.DIALOGUE) advanceDlg();
+    else if (state===S.ENDING && endT>600) { endT=0; endA=0; initGame(); }
   }
-  // Arrow keys for player movement (limited)
-  if (state === STATE.GAME) {
-    if (e.key === 'ArrowLeft') game.playerX = Math.max(50, game.playerX - 12);
-    if (e.key === 'ArrowRight') game.playerX = Math.min(580, game.playerX + 12);
+  if (state===S.GAME) {
+    if (k==='ArrowLeft') G.playerX=Math.max(40,G.playerX-14);
+    if (k==='ArrowRight') G.playerX=Math.min(580,G.playerX+14);
   }
 });
-
-// Also click to advance dialogue
 canvas.addEventListener('click', () => {
-  if (state === STATE.DIALOGUE) advanceDialogue();
-  if (state === STATE.TITLE) {
-    state = STATE.GAME;
-    initGame();
-  }
-  if (state === STATE.ENDING && endTimer > 480) {
-    endAlpha = 0;
-    endTimer = 0;
-    initGame();
-  }
+  if (state===S.TITLE) { titleA=0; initGame(); }
+  else if (state===S.DIALOGUE) advanceDlg();
+  else if (state===S.ENDING && endT>600) { endT=0; endA=0; initGame(); }
 });
 
-// ─── START ────────────────────────────────────────────────────────────────────
 loop();
 </script>
 </body>
